@@ -508,43 +508,69 @@ atrasados = int(avance["Estado"].str.contains("🔴").sum())
 
 texto_ritmo = ("mes cerrado" if ritmo >= 1 else
                f"van {int(round(ritmo * 100))}% de los días del mes")
-st.subheader(f"{nombre_mes(mes)}  ·  {texto_ritmo}")
-k1, k2, k3, k4, k5 = st.columns(5)
-k1.metric("Puntos hechos", f"{total_hechos}", f"de {total_meta} de meta", delta_color="off")
-k2.metric("% cumplimiento", f"{(total_hechos / total_meta if total_meta else 0):.0%}")
-k3.metric("Faltan", int(avance["Faltan"].sum()))
-k4.metric("Ya cumplieron", f"{cumplieron} de {len(avance)}")
-k5.metric("Atrasados / no cumplieron", atrasados)
+st.markdown(f"#### {nombre_mes(mes)} · <span style='color:#777;font-weight:400'>{texto_ritmo}</span>",
+            unsafe_allow_html=True)
+
+pct_equipo = total_hechos / total_meta if total_meta else 0
+tarjetas = [
+    ("Puntos hechos", f"{total_hechos}", f"de {total_meta} de meta", COLOR_OXXO),
+    ("Avance del equipo", f"{pct_equipo:.0%}", "de la meta del mes", COLOR_OXXO),
+    ("Faltan", f"{int(avance['Faltan'].sum())}", "puntos para la meta", "#555"),
+    ("Ya cumplieron", f"{cumplieron} de {len(avance)}", "especialistas", "#3A9D5D"),
+    ("Atrasados", f"{atrasados}", "especialistas", "#C8102E" if atrasados else "#3A9D5D"),
+]
+html = "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:6px 0 18px'>"
+for titulo, valor, sub, color in tarjetas:
+    html += (f"<div style='border:1px solid #e6e6e6;border-radius:10px;padding:12px 14px;"
+             f"border-top:4px solid {color};background:#fff'>"
+             f"<div style='font-size:0.85rem;color:#666'>{titulo}</div>"
+             f"<div style='font-size:1.8rem;font-weight:700;color:{color};line-height:1.2'>{valor}</div>"
+             f"<div style='font-size:0.8rem;color:#999'>{sub}</div></div>")
+st.markdown(html + "</div>", unsafe_allow_html=True)
 
 tabs = st.tabs(["👤 Por especialista", "👥 Por subgerente", "🏷️ Segmentos",
                 "🔎 Info de los puntos", "📋 Datos", "⬇️ Descargar Excel"])
 
 # ---- Por especialista ----
 with tabs[0]:
-    orden = avance.sort_values("% cumplimiento")
+    st.markdown("**Avance de cada especialista frente a la meta**")
+    orden = avance.sort_values(["Puntos hechos", "Especialista"], ascending=[True, False])
+    tope = max(int(orden["Meta"].max()), int(orden["Puntos hechos"].max())) * 1.25
+    colores = [("#3A9D5D" if ("✅" in e or "🟢" in e) else "#F2A900" if "🟡" in e else COLOR_OXXO)
+               for e in orden["Estado"]]
     fig = go.Figure()
+    fig.add_bar(y=orden["Especialista"], x=orden["Meta"], orientation="h",  # fondo gris = meta
+                marker_color="#EEEEEE", hoverinfo="skip", showlegend=False, width=0.7)
     fig.add_bar(y=orden["Especialista"], x=orden["Puntos hechos"], orientation="h",
-                marker_color=[("#3A9D5D" if "✅" in e or "🟢" in e else "#F2A900" if "🟡" in e else COLOR_OXXO)
-                              for e in orden["Estado"]],
-                text=[f"{h} / {m}" for h, m in zip(orden["Puntos hechos"], orden["Meta"])],
-                textposition="outside", name="Puntos hechos")
-    fig.add_scatter(y=orden["Especialista"], x=orden["Meta"], mode="markers",
-                    marker=dict(symbol="line-ns", size=22, line=dict(width=3, color="#333")), name="Meta")
+                marker_color=colores, showlegend=False, width=0.7,
+                customdata=orden[["Meta", "Faltan"]],
+                hovertemplate="%{y}<br>%{x} de %{customdata[0]} · faltan %{customdata[1]}<extra></extra>")
+    fig.add_scatter(y=orden["Especialista"], x=orden["Meta"], mode="text", showlegend=False,
+                    text=[f"  {h} / {m}  ·  faltan {f}" for h, m, f in
+                          zip(orden["Puntos hechos"], orden["Meta"], orden["Faltan"])],
+                    textposition="middle right", textfont=dict(size=12, color="#444"), hoverinfo="skip")
     if 0 < ritmo < 1:
-        fig.add_scatter(y=orden["Especialista"], x=orden["Deberían llevar hoy"], mode="markers",
-                        marker=dict(symbol="line-ns", size=18, line=dict(width=2, color="#2E6DB4")),
-                        name="Deberían llevar hoy")
-    fig.update_layout(height=40 * len(orden) + 120, margin=dict(l=10, r=40, t=30, b=10),
-                      legend=dict(orientation="h", y=1.05), xaxis_title="Puntos")
-    st.plotly_chart(fig, width="stretch")
+        esperado = float(orden["Meta"].max()) * ritmo
+        fig.add_vline(x=esperado, line=dict(color="#2E6DB4", width=2, dash="dot"))
+        fig.add_annotation(x=esperado, y=1.0, yref="paper", yanchor="bottom", showarrow=False,
+                           text=f"Hoy deberían llevar ~{esperado:.0f}", font=dict(color="#2E6DB4", size=12))
+    fig.update_layout(barmode="overlay", height=34 * len(orden) + 90, plot_bgcolor="white",
+                      margin=dict(l=10, r=10, t=30, b=10), bargap=0.3,
+                      xaxis=dict(range=[0, tope], showgrid=False, visible=False),
+                      yaxis=dict(tickfont=dict(size=13)))
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+    st.caption("Barra gris = meta. Color: 🟢 al día o cumplió · 🟡 un poco atrasado · 🔴 atrasado. "
+               "La línea azul punteada es lo que deberían llevar hoy según los días que van del mes.")
 
     mostrar = ["Estado", "Especialista", "Subgerente", "Puntos hechos", "Meta", "Faltan",
                "% cumplimiento", "Deberían llevar hoy"] + SEGMENTOS
+    tabla_ver = avance.sort_values(["% cumplimiento"], ascending=False)[mostrar].copy()
+    tabla_ver["% cumplimiento"] = (tabla_ver["% cumplimiento"] * 100).round().astype(int)
+    tabla_ver["Deberían llevar hoy"] = tabla_ver["Deberían llevar hoy"].round().astype(int)
     st.dataframe(
-        avance.sort_values(["% cumplimiento"], ascending=False)[mostrar],
-        hide_index=True, width="stretch",
+        tabla_ver, hide_index=True, width="stretch",
         column_config={"% cumplimiento": st.column_config.ProgressColumn(
-            "% cumplimiento", format="percent", min_value=0, max_value=1)})
+            "% cumplimiento", format="%d%%", min_value=0, max_value=100)})
     st.caption("🟢 Al día = lleva al menos lo que debería según los días que van del mes. "
                "🟡 Un poco atrasado = entre 70% y 100% de lo esperado. 🔴 Atrasado = menos de 70%.")
 
@@ -557,14 +583,16 @@ with tabs[1]:
         f = px.bar(subg, x="Subgerente", y=["Puntos hechos", "Faltan"], barmode="stack",
                    color_discrete_map={"Puntos hechos": COLOR_OXXO, "Faltan": "#D9D9D9"},
                    title="Avance del equipo vs. meta")
-        c1.plotly_chart(f, width="stretch")
+        f.update_layout(legend=dict(orientation="h", y=-0.15, title=""), yaxis_title="Puntos")
+        c1.plotly_chart(f, width="stretch", config={"displayModeBar": False})
         largo = subg.melt(id_vars="Subgerente", value_vars=SEGMENTOS + ["Otro / sin segmento"],
                           var_name="Segmento", value_name="Puntos")
         f = px.bar(largo, x="Subgerente", y="Puntos", color="Segmento", barmode="stack",
                    color_discrete_map=COLORES_SEGMENTO, title="Puntos por segmento")
-        c2.plotly_chart(f, width="stretch")
-        st.dataframe(subg, hide_index=True, width="stretch",
-                     column_config={c: st.column_config.NumberColumn(format="percent")
+        f.update_layout(legend=dict(orientation="h", y=-0.15, title=""))
+        c2.plotly_chart(f, width="stretch", config={"displayModeBar": False})
+        st.dataframe(subg.assign(**{c: subg[c] * 100 for c in subg.columns if c.startswith("%")}), hide_index=True, width="stretch",
+                     column_config={c: st.column_config.NumberColumn(format="%.0f%%")
                                     for c in subg.columns if c.startswith("%")})
 
 # ---- Segmentos ----
@@ -577,17 +605,18 @@ with tabs[2]:
         conteo.columns = ["Segmento", "Puntos"]
         c1.plotly_chart(px.pie(conteo, names="Segmento", values="Puntos", hole=0.5,
                                color="Segmento", color_discrete_map=COLORES_SEGMENTO,
-                               title="Mezcla de segmentos"), width="stretch")
+                               title="Mezcla de segmentos"), width="stretch", config={"displayModeBar": False})
         largo = avance.melt(id_vars="Especialista", value_vars=SEGMENTOS + ["Otro / sin segmento"],
                             var_name="Segmento", value_name="Puntos")
         largo = largo[largo["Puntos"] > 0]
         c2.plotly_chart(px.bar(largo, y="Especialista", x="Puntos", color="Segmento", orientation="h",
                                color_discrete_map=COLORES_SEGMENTO, title="Segmentos por especialista",
                                height=40 * avance["Especialista"].nunique() + 120),
-                        width="stretch")
+                        width="stretch", config={"displayModeBar": False})
         tabla_pct = avance[["Especialista", "Puntos hechos"] + [f"% {s}" for s in SEGMENTOS]]
+        tabla_pct = tabla_pct.assign(**{f"% {s}": tabla_pct[f"% {s}"] * 100 for s in SEGMENTOS})
         st.dataframe(tabla_pct, hide_index=True, width="stretch",
-                     column_config={f"% {s}": st.column_config.NumberColumn(format="percent")
+                     column_config={f"% {s}": st.column_config.NumberColumn(format="%.0f%%")
                                     for s in SEGMENTOS})
 
 # ---- Info de los puntos ----
@@ -603,14 +632,14 @@ with tabs[3]:
                 v = datos_mes[col].fillna("Sin dato").astype(str).value_counts().reset_index()
                 v.columns = [col, "Puntos"]
                 caja.plotly_chart(px.bar(v, x=col, y="Puntos", title=titulo,
-                                         color_discrete_sequence=[COLOR_OXXO]), width="stretch")
+                                         color_discrete_sequence=[COLOR_OXXO]), width="stretch", config={"displayModeBar": False})
         c1, c2 = st.columns(2)
         if "UPZ" in datos_mes.columns:
             v = datos_mes["UPZ"].fillna("Sin dato").value_counts().head(10).reset_index()
             v.columns = ["UPZ", "Puntos"]
             c1.plotly_chart(px.bar(v.sort_values("Puntos"), y="UPZ", x="Puntos", orientation="h",
                                    title="Top 10 UPZ con más puntos",
-                                   color_discrete_sequence=[COLOR_OXXO]), width="stretch")
+                                   color_discrete_sequence=[COLOR_OXXO]), width="stretch", config={"displayModeBar": False})
         if {"Cánon Propuesto", "Cánon Oxxo"} <= set(datos_mes.columns):
             cc = datos_mes.copy()
             for c in ("Cánon Propuesto", "Cánon Oxxo"):
@@ -620,13 +649,13 @@ with tabs[3]:
             c2.plotly_chart(px.bar(prom, x="Segmento", y="Promedio", color="Canon", barmode="group",
                                    title="Canon promedio: propuesto vs. OXXO",
                                    color_discrete_sequence=["#9E9E9E", COLOR_OXXO]),
-                            width="stretch")
+                            width="stretch", config={"displayModeBar": False})
         semanal = datos_mes.groupby(datos_mes["Fecha de visita"].dt.to_period("W").dt.start_time).size()
         semanal = semanal.reset_index()
         semanal.columns = ["Semana", "Puntos"]
         st.plotly_chart(px.line(semanal, x="Semana", y="Puntos", markers=True,
                                 title="Puntos por semana", color_discrete_sequence=[COLOR_OXXO]),
-                        width="stretch")
+                        width="stretch", config={"displayModeBar": False})
         if {"lat", "lon"} <= set(datos_mes.columns):
             mapa_df = datos_mes.dropna(subset=["lat", "lon"])
             if len(mapa_df):
