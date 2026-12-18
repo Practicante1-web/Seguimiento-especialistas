@@ -123,13 +123,21 @@ def buscar_columna(columnas, palabras):
 @st.cache_data(ttl=3000, show_spinner="Iniciando sesión en ArcGIS…")
 def pedir_token(usuario: str, clave: str) -> str:
     """Inicia sesión en ArcGIS Online y devuelve un token (dura ~1 hora). No gasta créditos."""
-    r = requests.post("https://www.arcgis.com/sharing/rest/generateToken",
-                      data={"username": usuario, "password": clave, "referer": "https://www.arcgis.com",
-                            "expiration": 60, "f": "json"}, timeout=30).json()
-    if "error" in r:
-        raise RuntimeError("Usuario o contraseña de ArcGIS incorrectos "
-                           f"({r['error'].get('message', '')}).")
-    return r["token"]
+    usuario, clave = usuario.strip(), clave.strip()
+    url = "https://www.arcgis.com/sharing/rest/generateToken"
+    intentos = [
+        {"client": "referer", "referer": "https://www.arcgis.com"},
+        {"client": "requestip"},
+    ]
+    ultimo_error = ""
+    for extra in intentos:
+        datos = {"username": usuario, "password": clave, "expiration": 60, "f": "json", **extra}
+        r = requests.post(url, data=datos, timeout=30).json()
+        if "token" in r:
+            return r["token"]
+        ultimo_error = r.get("error", {}).get("message", str(r))
+    raise RuntimeError("ArcGIS no aceptó el usuario o la contraseña guardados en Secrets "
+                       f"({ultimo_error}).")
 
 
 @st.cache_data(ttl=300, show_spinner="Trayendo datos de ArcGIS…")
