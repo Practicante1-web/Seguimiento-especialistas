@@ -378,6 +378,20 @@ st.markdown(f"<h2 style='color:{COLOR_OXXO};margin-bottom:0'>📍 Seguimiento de
             unsafe_allow_html=True)
 st.caption("Expansión OXXO · Meta mensual de puntos por especialista")
 
+# ---- Clave de entrada (se define en Secrets como CLAVE_APP) ----
+CLAVE_APP = secreto("CLAVE_APP")
+if CLAVE_APP and not st.session_state.get("entro", False):
+    with st.form("entrada"):
+        st.write("🔒 Esta app es solo para el equipo de Expansión.")
+        intento = st.text_input("Clave de la app", type="password")
+        if st.form_submit_button("Entrar"):
+            if intento == CLAVE_APP:
+                st.session_state["entro"] = True
+                st.rerun()
+            else:
+                st.error("Clave incorrecta.")
+    st.stop()
+
 # ---- Barra lateral: de dónde salen los datos ----
 with st.sidebar:
     st.header("1. Datos")
@@ -385,20 +399,21 @@ with st.sidebar:
                       ["Directo de ArcGIS", "Subir archivo (CSV o Excel)"])
     df_crudo = None
     if origen == "Directo de ArcGIS":
-        usuario = st.text_input("Usuario ArcGIS", value=secreto("ARCGIS_USUARIO"))
-        clave = st.text_input("Contraseña ArcGIS", value=secreto("ARCGIS_CLAVE"), type="password")
-        with st.expander("Link de la capa (ya viene puesto)"):
-            url = st.text_input("Termina en FeatureServer/0", value=secreto("URL_CAPA") or URL_CAPA_DEFECTO)
-        if st.button("🔄 Actualizar datos", width="stretch"):
+        url = secreto("URL_CAPA") or URL_CAPA_DEFECTO
+        usuario, clave = secreto("ARCGIS_USUARIO"), secreto("ARCGIS_CLAVE")
+        if usuario and clave:
+            st.caption("🔗 Conectada a la encuesta de ArcGIS. Los datos se actualizan solos cada 5 minutos.")
+        else:  # si no están en Secrets, se piden aquí
+            usuario = st.text_input("Usuario ArcGIS")
+            clave = st.text_input("Contraseña ArcGIS", type="password")
+        if st.button("🔄 Actualizar ahora", width="stretch"):
             cargar_desde_arcgis.clear()
-        if url and usuario and clave:
+        if usuario and clave:
             try:
                 df_crudo = cargar_desde_arcgis(url, pedir_token(usuario, clave))
             except Exception as e:  # noqa: BLE001
                 pedir_token.clear()
-                st.error(f"No pude leer la capa: {e}")
-        elif url and not (usuario and clave):
-            st.caption("Escribe usuario y contraseña para traer los datos.")
+                st.error(f"No pude leer la encuesta: {e}")
     else:
         archivo = st.file_uploader("Archivo exportado de Survey123", type=["csv", "xlsx", "xls"])
         if archivo:
